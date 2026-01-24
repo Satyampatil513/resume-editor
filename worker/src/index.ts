@@ -1,5 +1,6 @@
 import { Redis } from '@upstash/redis';
 import dotenv from 'dotenv';
+import http from 'http';
 import { compileProject } from './compiler';
 
 dotenv.config();
@@ -10,6 +11,16 @@ const redis = new Redis({
 });
 
 async function main() {
+    // Start a dummy HTTP server for Render health checks
+    const port = process.env.PORT || 8080;
+    const server = http.createServer((req, res) => {
+        res.writeHead(200);
+        res.end('Worker is running');
+    });
+    server.listen(port, () => {
+        console.log(`Health check server listening on port ${port}`);
+    });
+
     console.log('Worker started. Listening for jobs...');
 
     while (true) {

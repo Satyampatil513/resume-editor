@@ -1,0 +1,15 @@
+# fly.toml app configuration file generated for resume-editor-worker
+
+app = "resume-editor-worker" # You will need to change this to a unique name, or let 'fly launch' update it.
+primary_region = "bom" # Mumbai, since you are in IST. Change to 'sin' or 'iad' if preferred.
+
+[build]
+  dockerfile = "Dockerfile"
+
+# This is a background worker, so we don't need [http_service] or [services] checks.
+# It simply processes jobs from Redis.
+
+[[vm]]
+  memory = "512mb"
+  cpu_kind = "shared"
+  cpus = 1
