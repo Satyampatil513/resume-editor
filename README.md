@@ -1,36 +1,90 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Resume Editor
+
+An AI-powered LaTeX resume editor. You write and preview your resume in the browser; when the LaTeX fails to compile, Gemini reads the compiler log, patches the broken lines, and recompiles — automatically, without you touching the error output.
+
+**The precision of LaTeX, the ease of AI.**
+
+## How it works
+
+1. **Edit** your resume as structured sections (personal info, experience, education, skills) or raw LaTeX, with a live split-pane preview.
+2. **Compile** — the app queues a compile job in Redis; a separate worker service runs `pdflatex` in an isolated temp directory and returns the rendered PDF.
+3. **Self-healing compilation** — if `pdflatex` fails, the compiler log is sent to Gemini (`gemini-2.5-flash`), which returns surgical line-based patches (not a full rewrite) to fix the broken LaTeX. The patched file is recompiled automatically.
+4. **AI chat editing** — ask the assistant to rewrite a section ("tighten my experience bullets", "add a projects section") and it edits the underlying LaTeX directly.
+5. **Syntax checking** — `chktex` runs against your source to catch LaTeX style/syntax issues before you even hit compile.
+
+## Architecture
+
+This is a two-service system:
+
+- **`/` (this app)** — Next.js 16 (App Router) frontend + API routes. Handles auth, project storage, the editor UI, and the Gemini integration (`/api/chat`, `/api/fix-latex`, `/api/check-syntax`). Deployed to Vercel.
+- **`/worker`** — a standalone Node worker that polls a Redis queue (Upstash) for compile/syntax jobs, runs `pdflatex`/`chktex` in a sandboxed temp dir, and writes results back to Redis. Deployed separately (Render/Fly, see `render.yaml` / `worker/fly.toml`) since it needs a full TeX Live installation that serverless functions can't provide.
+
+```
+Browser ──▶ Next.js app ──▶ Redis queue (Upstash) ──▶ Worker (pdflatex/chktex)
+              │                                              │
+              └──────────────── polls for result ◀───────────┘
+```
+
+**Stack:** Next.js, React 19, TypeScript, Tailwind CSS, shadcn/ui (Radix), Supabase (auth, Postgres, storage), Upstash Redis, Google Gemini API.
 
 ## Getting Started
 
-First, run the development server:
+### Prerequisites
+
+- Node.js 20+
+- A [Supabase](https://supabase.com) project (auth + Postgres + storage)
+- An [Upstash Redis](https://upstash.com) instance
+- A Google Gemini API key
+- `pdflatex` and `chktex` installed locally if you want to run the worker (TeX Live / MiKTeX)
+
+### 1. Frontend app
 
 ```bash
+npm install
+cp .env.example .env.local   # if present, otherwise create manually — see below
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Required environment variables:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+NEXT_PUBLIC_SUPABASE_URL=
+NEXT_PUBLIC_SUPABASE_ANON_KEY=
+GEMINI_API_KEY=
+UPSTASH_REDIS_REST_URL=
+UPSTASH_REDIS_REST_TOKEN=
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Open [http://localhost:3000](http://localhost:3000).
 
-## Learn More
+Database schema lives in `supabase/migrations` — apply them with the Supabase CLI (`supabase db push`) against your project.
 
-To learn more about Next.js, take a look at the following resources:
+### 2. Compiler worker
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```bash
+cd worker
+npm install
+npm run dev
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+See [`worker/README.md`](worker/README.md) for its environment variables (Redis connection).
 
-## Deploy on Vercel
+## Project layout
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```
+src/app/                 Next.js routes (dashboard, editor, auth, API routes)
+src/app/api/chat         AI chat → LaTeX edits
+src/app/api/fix-latex    Self-correction: compiler log → Gemini → patch
+src/app/api/compile      Queues a compile job, polls for the PDF
+src/app/api/check-syntax Queues a chktex syntax check
+src/components/editor    Section editors + resume preview
+src/components/preview   AI chat panel, file tree, PDF viewer
+src/lib/latex-parser.ts  LaTeX ⇄ structured section parsing
+worker/                  Standalone compile/syntax-check worker (pdflatex, chktex)
+supabase/migrations/     Database schema
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Deployment
+
+- **App**: Vercel (or any Next.js host).
+- **Worker**: Docker container on Render (`render.yaml`) or Fly.io (`worker/fly.toml`) — needs a TeX Live image, see `worker/Dockerfile`.
